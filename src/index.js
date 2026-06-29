@@ -5,6 +5,8 @@
 const KEY = "latest";
 const TTL = 180;            // seconds the code stays in KV (enough for one login round)
 const CODE_RE = /\d{4,8}/;  // matches the OTP code
+const MAX_BODY = 1024;      // bytes; OTP payloads are tiny — reject anything larger
+const enc = new TextEncoder();
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
@@ -12,8 +14,18 @@ const json = (obj, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-const authorized = (request, expected) =>
-  !!expected && request.headers.get("Authorization") === `Bearer ${expected}`;
+// Timing-safe bearer-token check: compare SHA-256 digests (fixed length) so neither the
+// comparison time nor the token length leaks via a side channel.
+async function authorized(request, expected) {
+  if (!expected) return false;
+  const header = request.headers.get("Authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return false;
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(header.slice(7))),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
 
 export default {
   async fetch(request, env) {
@@ -21,8 +33,10 @@ export default {
     if (pathname !== "/otp") return new Response("not found", { status: 404 });
 
     if (request.method === "POST") {
-      if (!authorized(request, env.PUSH_TOKEN))
+      if (!(await authorized(request, env.PUSH_TOKEN)))
         return new Response("unauthorized", { status: 401 });
+      if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY)
+        return new Response("payload too large", { status: 413 });
       const raw = await request.text();
       let candidate = raw;
       try {
@@ -37,7 +51,7 @@ export default {
     }
 
     if (request.method === "GET") {
-      if (!authorized(request, env.PULL_TOKEN))
+      if (!(await authorized(request, env.PULL_TOKEN)))
         return new Response("unauthorized", { status: 401 });
       const code = await env.OTP.get(KEY);
       if (code) await env.OTP.delete(KEY); // consume: read once then delete
