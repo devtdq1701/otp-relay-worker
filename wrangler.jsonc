@@ -1,0 +1,12 @@
+{
+  "name": "otp-relay-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2025-05-01",
+  "observability": { "enabled": true },
+  // KV namespace that stores the latest OTP code.
+  // Create it, then paste the returned id below:
+  //   npx wrangler kv namespace create OTP
+  "kv_namespaces": [
+    { "binding": "OTP", "id": "<YOUR_KV_NAMESPACE_ID>" }
+  ]
+}
